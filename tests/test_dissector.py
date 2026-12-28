@@ -24,6 +24,10 @@ try:
     from scapy import all as scapy
 except ImportError:
     scapy = None
+else:
+    # With addresses filled in, Scapy does not go looking for a network card.
+    ETHER = scapy.Ether(src="02:00:00:00:00:01", dst="02:00:00:00:00:02")
+    IP = scapy.IP(src="10.0.0.1", dst="10.0.0.2")
 
 SAMPLE = ROOT / "samples" / "office.pcap"
 
@@ -74,7 +78,7 @@ class AgainstScapy(unittest.TestCase):
                 name, inner = "udp", scapy.UDP(**ports)
                 more = [("udp.length", scapy.UDP, "len"), ("udp.checksum", scapy.UDP, "chksum")]
             kind, prefix = (scapy.IP, "ip") if ip4 else (scapy.IPv6, "ipv6")
-            frame = scapy.Ether() / layer / inner / body
+            frame = ETHER / layer / inner / body
             mine = self.same(frame, [(f"{prefix}.src", kind, "src"), (f"{prefix}.dst", kind, "dst"),
                                      (f"{name}.srcport", type(inner), "sport"),
                                      (f"{name}.dstport", type(inner), "dport"), *more])
@@ -84,7 +88,7 @@ class AgainstScapy(unittest.TestCase):
                 self.assertEqual(mine.values("ip.checksum.ok"), [True])
 
     def test_vlan_and_wrong_checksum(self):
-        frame = scapy.Ether() / scapy.Dot1Q(vlan=42, prio=3) / scapy.IP(chksum=1) / scapy.UDP(chksum=5) / b"x"
+        frame = ETHER / scapy.Dot1Q(vlan=42, prio=3) / scapy.IP(src="10.0.0.1", dst="10.0.0.2", chksum=1) / scapy.UDP(chksum=5) / b"x"
         mine = self.same(frame, [("vlan.id", scapy.Dot1Q, "vlan"), ("vlan.priority", scapy.Dot1Q, "prio")])
         self.assertEqual(mine.values("ip.checksum.ok"), [False])
         self.assertEqual(mine.values("udp.checksum.ok"), [False])
@@ -98,14 +102,14 @@ class AgainstScapy(unittest.TestCase):
                    ("SRV", scapy.DNSRRSRV(rrname="a.example", priority=1, weight=2, port=443, target="c.example"),
                     "1 2 443 c.example")]
         for kind, record, text in records:
-            frame = scapy.IP() / scapy.UDP(sport=53, dport=4000) / scapy.DNS(
+            frame = IP / scapy.UDP(sport=53, dport=4000) / scapy.DNS(
                 qr=1, qd=scapy.DNSQR(qname="a.example", qtype=kind), an=record)
             raw = bytes(frame)
             mine = dissect(Frame(1, 0.0, raw, len(raw), 101))
             self.assertEqual(mine.values("dns.answer"), [text])
 
     def test_pcapng_and_nanosecond_files(self):
-        frames = [scapy.Ether() / scapy.IP() / scapy.UDP() / (b"x" * i) for i in range(1, 6)]
+        frames = [ETHER / IP / scapy.UDP() / (b"x" * i) for i in range(1, 6)]
         for i, frame in enumerate(frames):
             frame.time = 1_700_000_000 + i / 8
         with tempfile.TemporaryDirectory() as folder:
